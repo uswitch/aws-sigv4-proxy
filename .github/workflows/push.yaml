@@ -25,6 +25,10 @@ jobs:
           name: bin
           path: bin/
   docker-latest:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     needs:
       - test
       - build
@@ -49,10 +53,30 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=sha,prefix=,format=long,
-      - uses: docker/build-push-action@v5
+      - id: annotations
+        run: |
+          {
+            echo 'annotations<<EOF'
+            echo "index,manifest:org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/Dockerfile"
+            echo "index,manifest:org.opencontainers.image.revision=${GITHUB_SHA}"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@v5
         with:
+          annotations: ${{ steps.annotations.outputs.annotations }}
           context: .
           labels: ${{ steps.meta.outputs.labels }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+      - id: attest
+        continue-on-error: true
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ vars.IMAGE_NAME_DEFAULT }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - if: steps.attest.outcome == 'failure'
+        run: echo "::warning title=Image attestation failed::The image was pushed but could not be attested."
 
